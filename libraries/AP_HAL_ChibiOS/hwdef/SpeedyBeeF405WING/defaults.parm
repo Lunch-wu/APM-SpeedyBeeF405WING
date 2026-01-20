@@ -2,8 +2,14 @@
 NTF_LED_LEN,4
 SERVO12_FUNCTION,120
 
-#Serial Port defaults
-SERIAL1_PROTOCOL 23
-SERIAL4_PROTOCOL -1
-SERIAL6_PROTOCOL 2
+# Serial Port defaults
+SERIAL1_PROTOCOL,23
+SERIAL4_PROTOCOL,-1
+SERIAL6_PROTOCOL,2
 
+# Force a supported frame on first boot (Quad X)
+FRAME_CLASS,1
+FRAME_TYPE,1
+
+# Ensure IMU probing is enabled by default
+INS_ENABLE_MASK,1

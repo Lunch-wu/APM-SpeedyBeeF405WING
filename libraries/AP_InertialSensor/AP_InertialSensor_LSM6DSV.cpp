@@ -1,0 +1,339 @@
+/*
+   This program is free software: you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation, either version 3 of the License, or
+   (at your option) any later version.
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+
+   You should have received a copy of the GNU General Public License
+   along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+   driver for LSM6DSV IMU
+   Author: ArduPilot
+*/
+
+#include <AP_HAL/AP_HAL.h>
+#include <stdio.h>
+#include "AP_InertialSensor_LSM6DSV.h"
+#include <GCS_MAVLink/GCS.h>
+#include <AP_BoardConfig/AP_BoardConfig.h>
+
+#if CONFIG_HAL_BOARD == HAL_BOARD_CHIBIOS
+extern const AP_HAL::HAL &hal;
+#endif
+
+#define BIT_READ_FLAG 0x80
+
+// LSM6DSV register addresses
+#define LSM6DSV_REG_WHO_AM_I                    0x0F
+#define LSM6DSV_WHO_AM_I_VALUE                  0x70
+
+#define LSM6DSV_REG_CTRL1_XL                   0x10  // Accelerometer control
+#define LSM6DSV_REG_CTRL2_G                    0x11  // Gyroscope control
+#define LSM6DSV_REG_CTRL3_C                    0x12  // Control register 3
+#define LSM6DSV_REG_CTRL4_C                    0x13  // Control register 4
+#define LSM6DSV_REG_CTRL6_C                    0x15  // Control register 6
+#define LSM6DSV_REG_CTRL8_XL                   0x17  // Accelerometer control 8
+
+#define LSM6DSV_REG_STATUS                     0x1E  // Status register
+
+#define LSM6DSV_REG_OUT_TEMP_L                 0x20  // Temperature LSB
+#define LSM6DSV_REG_OUTX_L_G                   0x22  // Gyro X LSB
+#define LSM6DSV_REG_OUTX_L_A                   0x28  // Accel X LSB
+
+// CTRL1_XL values - ODR and FS settings for accelerometer
+#define LSM6DSV_ODR_XL_OFF                     0x00
+#define LSM6DSV_ODR_XL_1_875HZ                 0x10
+#define LSM6DSV_ODR_XL_7_5HZ                   0x20
+#define LSM6DSV_ODR_XL_15HZ                    0x30
+#define LSM6DSV_ODR_XL_30HZ                    0x40
+#define LSM6DSV_ODR_XL_60HZ                    0x50
+#define LSM6DSV_ODR_XL_120HZ                   0x60
+#define LSM6DSV_ODR_XL_240HZ                   0x70
+#define LSM6DSV_ODR_XL_480HZ                   0x80
+#define LSM6DSV_ODR_XL_960HZ                   0x90
+#define LSM6DSV_ODR_XL_1920HZ                  0xA0
+#define LSM6DSV_ODR_XL_3840HZ                  0xB0
+#define LSM6DSV_ODR_XL_7680HZ                  0xC0
+
+#define LSM6DSV_FS_XL_2G                       0x00
+#define LSM6DSV_FS_XL_4G                       0x01
+#define LSM6DSV_FS_XL_8G                       0x02
+#define LSM6DSV_FS_XL_16G                      0x03
+
+// CTRL2_G values - ODR and FS settings for gyroscope  
+#define LSM6DSV_ODR_G_OFF                      0x00
+#define LSM6DSV_ODR_G_7_5HZ                    0x20
+#define LSM6DSV_ODR_G_15HZ                     0x30
+#define LSM6DSV_ODR_G_30HZ                     0x40
+#define LSM6DSV_ODR_G_60HZ                     0x50
+#define LSM6DSV_ODR_G_120HZ                    0x60
+#define LSM6DSV_ODR_G_240HZ                    0x70
+#define LSM6DSV_ODR_G_480HZ                    0x80
+#define LSM6DSV_ODR_G_960HZ                    0x90
+#define LSM6DSV_ODR_G_1920HZ                   0xA0
+#define LSM6DSV_ODR_G_3840HZ                   0xB0
+#define LSM6DSV_ODR_G_7680HZ                   0xC0
+
+#define LSM6DSV_FS_G_125DPS                    0x00
+#define LSM6DSV_FS_G_250DPS                    0x01
+#define LSM6DSV_FS_G_500DPS                    0x02
+#define LSM6DSV_FS_G_1000DPS                   0x03
+#define LSM6DSV_FS_G_2000DPS                   0x04
+#define LSM6DSV_FS_G_4000DPS                   0x0C
+
+// CTRL3_C values
+#define LSM6DSV_CTRL3_C_SW_RESET               0x01
+#define LSM6DSV_CTRL3_C_IF_INC                 0x04
+#define LSM6DSV_CTRL3_C_BDU                    0x40
+
+AP_InertialSensor_LSM6DSV::AP_InertialSensor_LSM6DSV(AP_InertialSensor &imu,
+                                                     AP_HAL::OwnPtr<AP_HAL::Device> _dev,
+                                                     enum Rotation _rotation)
+    : AP_InertialSensor_Backend(imu)
+    , rotation(_rotation)
+    , dev(std::move(_dev))
+    , temp_sensitivity(1.0f / 256.0f)  // LSM6DSV: 256 LSB/°C
+{
+}
+
+AP_InertialSensor_LSM6DSV::~AP_InertialSensor_LSM6DSV()
+{
+}
+
+AP_InertialSensor_Backend *AP_InertialSensor_LSM6DSV::probe(AP_InertialSensor &imu,
+                                                           AP_HAL::OwnPtr<AP_HAL::Device> _dev,
+                                                           enum Rotation rotation)
+{
+    if (!_dev) {
+        return nullptr;
+    }
+
+    if (_dev->bus_type() == AP_HAL::Device::BUS_TYPE_SPI) {
+        _dev->set_read_flag(BIT_READ_FLAG);
+    }
+
+    AP_InertialSensor_LSM6DSV *sensor =
+        NEW_NOTHROW AP_InertialSensor_LSM6DSV(imu, std::move(_dev), rotation);
+    if (!sensor) {
+        return nullptr;
+    }
+    
+    if (!sensor->hardware_init()) {
+        delete sensor;
+        return nullptr;
+    }
+
+    return sensor;
+}
+
+bool AP_InertialSensor_LSM6DSV::check_whoami(void)
+{
+    uint8_t whoami = register_read(LSM6DSV_REG_WHO_AM_I);
+    if (whoami != LSM6DSV_WHO_AM_I_VALUE) {
+        return false;
+    }
+    return true;
+}
+
+bool AP_InertialSensor_LSM6DSV::hardware_init(void)
+{
+    WITH_SEMAPHORE(dev->get_semaphore());
+
+    dev->setup_checked_registers(6, dev->bus_type() == AP_HAL::Device::BUS_TYPE_I2C ? 200 : 20);
+
+    // initially run the bus at low speed
+    dev->set_speed(AP_HAL::Device::SPEED_LOW);
+
+    // Give sensor time to power up
+    hal.scheduler->delay(25);
+
+    // Try reading WHO_AM_I multiple times
+    bool whoami_ok = false;
+    for (uint8_t i = 0; i < 5; i++) {
+        if (check_whoami()) {
+            whoami_ok = true;
+            break;
+        }
+        hal.scheduler->delay(10);
+    }
+
+    if (!whoami_ok) {
+        return false;
+    }
+
+    // Soft reset
+    register_write(LSM6DSV_REG_CTRL3_C, LSM6DSV_CTRL3_C_SW_RESET);
+    
+    // Wait for reset to complete
+    uint8_t reset_attempts = 0;
+    while ((register_read(LSM6DSV_REG_CTRL3_C) & LSM6DSV_CTRL3_C_SW_RESET) && reset_attempts < 100) {
+        hal.scheduler->delay(2);
+        reset_attempts++;
+    }
+    
+    if (reset_attempts >= 100) {
+        return false;
+    }
+
+    // Wait for device to stabilize after reset
+    hal.scheduler->delay(50);
+
+    // Enable register address auto-increment and block data update (BDU)
+    register_write(LSM6DSV_REG_CTRL3_C, LSM6DSV_CTRL3_C_IF_INC | LSM6DSV_CTRL3_C_BDU, true);
+
+    // Set high speed for normal operation
+    dev->set_speed(AP_HAL::Device::SPEED_HIGH);
+
+    _clip_limit = (16.0f - 0.5f) * GRAVITY_MSS;
+
+    return true;
+}
+
+void AP_InertialSensor_LSM6DSV::start()
+{
+    WITH_SEMAPHORE(dev->get_semaphore());
+
+    // Set sample rate to 960Hz
+    backend_rate_hz = 960;
+    backend_period_us = 1000000UL / backend_rate_hz;
+
+    // Configure accelerometer: 960Hz ODR, 16g full scale
+    // CTRL1_XL register: ODR[7:4] | FS[1:0] | OP_MODE_XL[1:0]
+    register_write(LSM6DSV_REG_CTRL1_XL, LSM6DSV_ODR_XL_960HZ | LSM6DSV_FS_XL_16G, true);
+
+    // Configure gyroscope: 960Hz ODR, 2000dps full scale
+    // CTRL2_G register: ODR[7:4] | FS[3:0]
+    register_write(LSM6DSV_REG_CTRL2_G, LSM6DSV_ODR_G_960HZ | LSM6DSV_FS_G_2000DPS, true);
+
+    // Wait for sensor to start outputting data
+    hal.scheduler->delay(20);
+
+    // Read and discard first samples to flush stale data
+    for (uint8_t i = 0; i < 10; i++) {
+        uint8_t dummy[6];
+        block_read(LSM6DSV_REG_OUTX_L_G, dummy, 6);
+        block_read(LSM6DSV_REG_OUTX_L_A, dummy, 6);
+        hal.scheduler->delay(2);
+    }
+
+    // Register sensor instances with the frontend
+    if (!_imu.register_gyro(gyro_instance, backend_rate_hz, dev->get_bus_id_devtype(DEVTYPE_INS_LSM6DSV)) ||
+        !_imu.register_accel(accel_instance, backend_rate_hz, dev->get_bus_id_devtype(DEVTYPE_INS_LSM6DSV))) {
+        return;
+    }
+
+    // Set multiplier for accel readings
+    _set_raw_sample_accel_multiplier(accel_instance, multiplier_accel);
+
+    // Setup sensor rotations
+    set_gyro_orientation(gyro_instance, rotation);
+    set_accel_orientation(accel_instance, rotation);
+
+    // Setup temperature filter
+    temp_filter.set_cutoff_frequency(backend_rate_hz, 2.0f);
+
+    // Register periodic callback
+    periodic_handle = dev->register_periodic_callback(backend_period_us, FUNCTOR_BIND_MEMBER(&AP_InertialSensor_LSM6DSV::read_sensor, void));
+}
+
+void AP_InertialSensor_LSM6DSV::read_sensor()
+{
+    // Read all sensor data in one transaction: Gyro(6) + Accel(6) = 12 bytes
+    // Note: reading from OUTX_L_G (0x22) will read Gyro then skip to next registers
+    // Better to read separately for this sensor due to register layout
+    
+    uint8_t gyro_data[6];
+    uint8_t accel_data[6];
+    uint8_t temp_data[2];
+
+    // Read gyroscope data
+    if (!block_read(LSM6DSV_REG_OUTX_L_G, gyro_data, 6)) {
+        goto check_registers;
+    }
+
+    // Read accelerometer data
+    if (!block_read(LSM6DSV_REG_OUTX_L_A, accel_data, 6)) {
+        goto check_registers;
+    }
+
+    // Read temperature
+    if (!block_read(LSM6DSV_REG_OUT_TEMP_L, temp_data, 2)) {
+        goto check_registers;
+    }
+
+    {
+        // Parse gyroscope data (little-endian)
+        int16_t gx = (int16_t)(gyro_data[1] << 8 | gyro_data[0]);
+        int16_t gy = (int16_t)(gyro_data[3] << 8 | gyro_data[2]);
+        int16_t gz = (int16_t)(gyro_data[5] << 8 | gyro_data[4]);
+
+        // Parse accelerometer data (little-endian)
+        int16_t ax = (int16_t)(accel_data[1] << 8 | accel_data[0]);
+        int16_t ay = (int16_t)(accel_data[3] << 8 | accel_data[2]);
+        int16_t az = (int16_t)(accel_data[5] << 8 | accel_data[4]);
+
+        // Parse temperature
+        int16_t temp_raw = (int16_t)(temp_data[1] << 8 | temp_data[0]);
+
+        // Convert to SI units
+        Vector3f accel{float(ax) * accel_scale, float(ay) * accel_scale, float(az) * accel_scale};
+        Vector3f gyro{float(gx) * gyro_scale, float(gy) * gyro_scale, float(gz) * gyro_scale};
+
+        // Temperature: 256 LSB/°C, 25°C offset
+        float temp = temp_raw * temp_sensitivity + temp_zero;
+        temp_filtered = temp_filter.apply(temp);
+
+        // Apply corrections and notify frontend
+        _rotate_and_correct_accel(accel_instance, accel);
+        _rotate_and_correct_gyro(gyro_instance, gyro);
+
+        _notify_new_accel_raw_sample(accel_instance, accel, 0);
+        _notify_new_gyro_raw_sample(gyro_instance, gyro);
+    }
+
+check_registers:
+    // Check registers periodically
+    dev->check_next_register();
+}
+
+bool AP_InertialSensor_LSM6DSV::update()
+{
+    update_accel(accel_instance);
+    update_gyro(gyro_instance);
+    _publish_temperature(accel_instance, temp_filtered);
+
+    return true;
+}
+
+void AP_InertialSensor_LSM6DSV::accumulate()
+{
+    // nothing to do - data is read in periodic callback
+}
+
+bool AP_InertialSensor_LSM6DSV::block_read(uint8_t reg, uint8_t *buf, uint32_t size)
+{
+    return dev->read_registers(reg, buf, size);
+}
+
+uint8_t AP_InertialSensor_LSM6DSV::register_read(uint8_t reg)
+{
+    uint8_t val = 0;
+    dev->read_registers(reg, &val, 1);
+    return val;
+}
+
+void AP_InertialSensor_LSM6DSV::register_write(uint8_t reg, uint8_t val, bool checked)
+{
+    dev->write_register(reg, val, checked);
+}
+
+bool AP_InertialSensor_LSM6DSV::get_output_banner(char* banner, uint8_t banner_len)
+{
+    snprintf(banner, banner_len, "LSM6DSV[%u]: %uHz ±16g/±2000dps", accel_instance, backend_rate_hz);
+    return true;
+}

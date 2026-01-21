@@ -28,6 +28,7 @@
 #include "AP_InertialSensor_L3G4200D.h"
 #include "AP_InertialSensor_LSM9DS0.h"
 #include "AP_InertialSensor_LSM9DS1.h"
+#include "AP_InertialSensor_LSM6DSV.h"
 #include "AP_InertialSensor_Invensense.h"
 #include "AP_InertialSensor_SITL.h"
 #include "AP_InertialSensor_RST.h"
@@ -855,6 +856,15 @@ void AP_InertialSensor::_start_backends()
         _backends[i]->start();
     }
 
+    hal.console->printf("INS: backends=%u gyros=%u accels=%u\n",
+                        _backend_count,
+                        get_gyro_count(),
+                        get_accel_count());
+    GCS_SEND_TEXT(MAV_SEVERITY_INFO, "INS: backends=%u gyros=%u accels=%u",
+                  _backend_count,
+                  get_gyro_count(),
+                  get_accel_count());
+
 #if AP_INERTIALSENSOR_ALLOW_NO_SENSORS
     if (_gyro_count == 0 || _accel_count == 0) {
         AP_HAL::panic("INS needs at least 1 gyro and 1 accel");
@@ -1088,7 +1098,6 @@ AP_InertialSensor::init(uint16_t loop_rate)
 
 bool AP_InertialSensor::_add_backend(AP_InertialSensor_Backend *backend)
 {
-
     if (!backend) {
         return false;
     }
@@ -1127,6 +1136,10 @@ AP_InertialSensor::detect_backends(void)
 
     uint8_t probe_count __attribute__((unused)) = 0;
     uint8_t enable_mask __attribute__((unused)) = uint8_t(_enable_mask.get());
+    if (enable_mask == 0) {
+        // avoid disabling all probes via a stale parameter
+        enable_mask = 0xFF;
+    }
     uint8_t found_mask __attribute__((unused)) = 0;
 
     /*
@@ -1343,6 +1356,7 @@ void AP_InertialSensor::periodic()
 #if AP_INERTIALSENSOR_BATCHSAMPLER_ENABLED
     batchsampler.periodic();
 #endif
+
 }
 
 

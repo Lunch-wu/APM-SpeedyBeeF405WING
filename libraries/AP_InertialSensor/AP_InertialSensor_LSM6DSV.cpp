@@ -262,6 +262,10 @@ void AP_InertialSensor_LSM6DSV::start()
     // Setup temperature filter
     temp_filter.set_cutoff_frequency(backend_rate_hz, 2.0f);
 
+    // Notify frontend of sensor initialization (important for EKF)
+    notify_accel_fifo_reset(accel_instance);
+    notify_gyro_fifo_reset(gyro_instance);
+
     // Register periodic callback
     periodic_handle = dev->register_periodic_callback(backend_period_us, FUNCTOR_BIND_MEMBER(&AP_InertialSensor_LSM6DSV::read_sensor, void));
 }
@@ -274,18 +278,25 @@ static inline int16_t decode_sample(const uint8_t *buf)
 
 void AP_InertialSensor_LSM6DSV::read_sensor()
 {
-    // Read all sensor data in one transaction for better synchronization
+    bool need_reset = false;
+    
+    // Read all sensor data - we use FIFO-style fixed rate processing
+    // The periodic callback is synchronized with the sensor ODR (960Hz)
     // Register layout: 0x22-0x27 = Gyro XYZ, 0x28-0x2D = Accel XYZ (12 bytes total)
     uint8_t data[12];
     uint8_t temp_data[2];
 
     // Read gyroscope and accelerometer data in one transaction (better sync)
     if (!block_read(LSM6DSV_REG_OUTX_L_G, data, 12)) {
+        _inc_gyro_error_count(gyro_instance);
+        _inc_accel_error_count(accel_instance);
+        need_reset = true;
         goto check_registers;
     }
 
     // Read temperature
     if (!block_read(LSM6DSV_REG_OUT_TEMP_L, temp_data, 2)) {
+        _inc_accel_error_count(accel_instance);
         goto check_registers;
     }
 
@@ -300,12 +311,29 @@ void AP_InertialSensor_LSM6DSV::read_sensor()
         int16_t ay = decode_sample(&data[8]);
         int16_t az = decode_sample(&data[10]);
 
+        // Data sanity check: reject if all zeros or all 0xFFFF (communication error)
+        if ((gx == 0 && gy == 0 && gz == 0 && ax == 0 && ay == 0 && az == 0) ||
+            (gx == -1 && gy == -1 && gz == -1 && ax == -1 && ay == -1 && az == -1)) {
+            _inc_gyro_error_count(gyro_instance);
+            _inc_accel_error_count(accel_instance);
+            need_reset = true;
+            goto check_registers;
+        }
+
         // Parse temperature
         int16_t temp_raw = decode_sample(temp_data);
 
         // Convert to SI units
         Vector3f accel{float(ax) * accel_scale, float(ay) * accel_scale, float(az) * accel_scale};
         Vector3f gyro{float(gx) * gyro_scale, float(gy) * gyro_scale, float(gz) * gyro_scale};
+
+        // Check for NaN or Inf (should not happen with integer math, but be safe)
+        if (accel.is_nan() || accel.is_inf() || gyro.is_nan() || gyro.is_inf()) {
+            _inc_gyro_error_count(gyro_instance);
+            _inc_accel_error_count(accel_instance);
+            need_reset = true;
+            goto check_registers;
+        }
 
         // Temperature: 256 LSB/°C, 25°C offset
         float temp = temp_raw * temp_sensitivity + temp_zero;
@@ -315,13 +343,28 @@ void AP_InertialSensor_LSM6DSV::read_sensor()
         _rotate_and_correct_accel(accel_instance, accel);
         _rotate_and_correct_gyro(gyro_instance, gyro);
 
+        // Use sample_us=0 for FIFO-style fixed rate processing (same as ICM42688P)
+        // The backend will calculate dt based on the registered sample rate (960Hz)
         _notify_new_accel_raw_sample(accel_instance, accel, 0);
         _notify_new_gyro_raw_sample(gyro_instance, gyro);
     }
 
 check_registers:
-    // Check registers periodically
-    dev->check_next_register();
+    // If we had a data error, notify EKF of reset (similar to FIFO reset in ICM42688P)
+    if (need_reset) {
+        notify_accel_fifo_reset(accel_instance);
+        notify_gyro_fifo_reset(gyro_instance);
+    }
+    
+    // Check registers periodically with proper error handling
+    dev->set_speed(AP_HAL::Device::SPEED_LOW);
+    AP_HAL::Device::checkreg reg;
+    if (!dev->check_next_register(reg)) {
+        log_register_change(dev->get_bus_id(), reg);
+        _inc_gyro_error_count(gyro_instance);
+        _inc_accel_error_count(accel_instance);
+    }
+    dev->set_speed(AP_HAL::Device::SPEED_HIGH);
 }
 
 bool AP_InertialSensor_LSM6DSV::update()
@@ -357,6 +400,6 @@ void AP_InertialSensor_LSM6DSV::register_write(uint8_t reg, uint8_t val, bool ch
 
 bool AP_InertialSensor_LSM6DSV::get_output_banner(char* banner, uint8_t banner_len)
 {
-    snprintf(banner, banner_len, "LSM6DSV[%u]: %uHz ±16g/±2000dps", accel_instance, backend_rate_hz);
+    snprintf(banner, banner_len, "LSM6DSV[%u]: %uHz 16g/2000dps", accel_instance, backend_rate_hz);
     return true;
 }

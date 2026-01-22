@@ -57,9 +57,10 @@ private:
 
     /*
       gyro scale factor for 2000dps
-      2000 dps / 32768 = 0.061035 dps/LSB = 0.001065 rad/s/LSB
+      Datasheet: 1 LSB = 70 mdps at ±2000 dps full scale
+      => 0.07 dps/LSB = 0.0012217 rad/s/LSB
     */
-    static constexpr float GYRO_SCALE_2000DPS = radians(2000.0f) / SCALE_RANGE_16BIT;
+    static constexpr float GYRO_SCALE_2000DPS = radians(0.07f);
     
     /*
       Accel scale factor for 16g

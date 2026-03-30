@@ -1,0 +1,241 @@
+# hw definition file for PR_F405_WING_V03 flight controller
+# MCU: STM32F405RGT6 (also compatible with AT32F435RGT7 / STM32F722RET6)
+# IMU: ICM-42688P/ICM-42605/IIM-42652/ICM-40609/ICM-40608/LSM6DSV16X on SPI3
+# Baro: SPA06-003 (SPL06-compatible) on I2C1
+# OSD: QH3324 (MSP DisplayPort via UART4, not MAX7456)
+# Storage: MicroSD card on SPI2
+# BLE: CH591 module on UART1
+
+# ==================== MCU ====================
+
+MCU STM32F4xx STM32F405xx
+
+APJ_BOARD_ID 20503
+
+OSCILLATOR_HZ 8000000
+
+FLASH_SIZE_KB 1024
+FLASH_RESERVE_START_KB 64
+
+define HAL_STORAGE_SIZE 15360
+STORAGE_FLASH_PAGE 1
+
+define STM32_ST_USE_TIMER 5
+define CH_CFG_ST_RESOLUTION 32
+
+# ==================== LED ====================
+
+PC5 LED_BLUE OUTPUT LOW GPIO(0)
+define HAL_GPIO_A_LED_PIN 0
+
+# ==================== BUZZER ====================
+
+PB1 BUZZER OUTPUT GPIO(80) LOW
+define HAL_BUZZER_PIN 80
+define HAL_BUZZER_ON 1
+define HAL_BUZZER_OFF 0
+
+# ==================== USB ====================
+
+PA11 OTG_FS_DM OTG1
+PA12 OTG_FS_DP OTG1
+
+# ==================== SPI3 - IMU ====================
+# Supports: ICM-42688P, ICM-42605, IIM-42652, ICM-40609/40608, LSM6DSV16X
+
+PB3 SPI3_SCK SPI3
+PB4 SPI3_MISO SPI3
+PB5 SPI3_MOSI SPI3
+PA5 IMU_CS CS
+PB12 GYRO_DRDY INPUT
+
+# ==================== SPI2 - SD Card ====================
+
+PB13 SPI2_SCK SPI2
+PC2  SPI2_MISO SPI2
+PC3  SPI2_MOSI SPI2
+PC14 SDCARD_CS CS
+
+# ==================== I2C1 - Baro / Mag / External ====================
+
+I2C_ORDER I2C1
+
+PB8 I2C1_SCL I2C1
+PB9 I2C1_SDA I2C1
+
+# ==================== UARTs ====================
+
+SERIAL_ORDER OTG1 USART1 USART2 USART3 UART4 UART5 USART6
+
+# USART1 - BLE module (CH591) / MAVLink
+PB6 USART1_TX USART1
+PB7 USART1_RX USART1
+
+# USART2 - RC input (CRSF/ELRS/SBUS)
+PA2 USART2_TX USART2 NODMA
+PA3 USART2_RX USART2 NODMA
+define DEFAULT_SERIAL2_PROTOCOL SerialProtocol_RCIN
+
+# USART3 - VTX control (CN14: 10V + VIDEO_OUT + TX only, SmartAudio/Tramp)
+PC10 USART3_TX USART3
+PC11 USART3_RX USART3 NODMA
+
+# UART4 - MSP DisplayPort OSD (QH3324, CN13)
+PA0 UART4_TX UART4 NODMA
+PA1 UART4_RX UART4 NODMA
+define DEFAULT_SERIAL4_PROTOCOL SerialProtocol_MSP_DisplayPort
+
+# UART5 - GPS + Compass (CN16: 5V + TX/RX + I2C1_SCL/SDA)
+PC12 UART5_TX UART5
+PD2  UART5_RX UART5 NODMA
+define DEFAULT_SERIAL5_PROTOCOL SerialProtocol_GPS
+
+# USART6 - Reserved (no external connector on V03 PCB)
+PC6 USART6_TX USART6
+PC7 USART6_RX USART6
+
+# ==================== ADC ====================
+
+PC0 BATT_VOLTAGE_SENS ADC1 SCALE(1)
+PC1 BATT_CURRENT_SENS ADC1 SCALE(1)
+
+define HAL_BATT_MONITOR_DEFAULT 4
+define HAL_BATT_VOLT_PIN 10
+define HAL_BATT_CURR_PIN 11
+define HAL_BATT_VOLT_SCALE 11.0
+define HAL_BATT_CURR_SCALE 50
+
+# ==================== PWM / Motor / Servo Outputs ====================
+#
+# PWM numbering matches physical PCB connector S1-S10 (verified against netlist)
+#
+# Timer allocation:
+#   TIM13 (CH1)           -> PA6  = S1 : Servo only (NODMA)
+#   TIM14 (CH1)           -> PA7  = S2 : Servo only (NODMA)
+#   TIM1  (CH3/CH2/CH1)   -> PA10 = S3, PA9 = S4, PA8 = S5 : DShot capable
+#   TIM8  (CH4/CH3/CH2N)  -> PC9  = S6, PC8 = S7, PB14 = S9 : DShot capable
+#   TIM12 (CH2)           -> PB15 = S8 : Servo only (NODMA)
+#   TIM3  (CH3)           -> PB0  = S10: LED strip / servo (NODMA)
+
+# S1 (PA6) - Servo only, independent timer
+PA6  TIM13_CH1 TIM13 PWM(1) GPIO(50) NODMA
+
+# S2 (PA7) - Servo only, independent timer
+PA7  TIM14_CH1 TIM14 PWM(2) GPIO(51) NODMA
+
+# S3-S5 (TIM1 group) - DShot capable
+PA10 TIM1_CH3  TIM1 PWM(3) GPIO(52)
+PA9  TIM1_CH2  TIM1 PWM(4) GPIO(53)
+PA8  TIM1_CH1  TIM1 PWM(5) GPIO(54) BIDIR
+
+# S6-S7, S9 (TIM8 group) - DShot capable
+PC9  TIM8_CH4  TIM8 PWM(6) GPIO(55)
+PC8  TIM8_CH3  TIM8 PWM(7) GPIO(56) BIDIR
+PB14 TIM8_CH2N TIM8 PWM(9) GPIO(58)
+
+# S8 (PB15) - Servo only, independent timer
+PB15 TIM12_CH2 TIM12 PWM(8) GPIO(57) NODMA
+
+# S10 (PB0) - LED strip / servo (NODMA, TIM3_UP DMA blocked by SPI3)
+PB0  TIM3_CH3  TIM3 PWM(10) GPIO(59) NODMA
+
+define STM32_PWM_USE_ADVANCED TRUE
+
+# ==================== DMA ====================
+
+DMA_NOSHARE SPI3* TIM1_UP TIM8_UP
+DMA_PRIORITY SPI3* TIM1_UP TIM8_UP
+
+ADC1_DMA_OPT 0
+
+# ==================== Camera Control ====================
+
+PA15 CAM_CTL OUTPUT GPIO(83) LOW
+define RELAY3_PIN_DEFAULT 83
+
+# ==================== PINIO ====================
+
+# Bluetooth power control
+PC4 PINIO1 OUTPUT GPIO(81) LOW
+define RELAY1_PIN_DEFAULT 81
+
+# Camera video switch (CH443L)
+PC13 PINIO2 OUTPUT GPIO(82) LOW
+define RELAY2_PIN_DEFAULT 82
+
+# ==================== IMU ====================
+# Auto-detect: ICM-42688P / ICM-42605 / IIM-42652 / ICM-40609 / ICM-40608 (Invensensev3)
+#              LSM6DSV16X / LSM6DSV (LSM6DSV driver)
+
+SPIDEV icm42688 SPI3 DEVID1 IMU_CS MODE3 2*MHZ 8*MHZ
+SPIDEV lsm6dsv  SPI3 DEVID1 IMU_CS MODE3 2*MHZ 8*MHZ
+
+IMU Invensensev3 SPI:icm42688 ROTATION_NONE
+IMU LSM6DSV      SPI:lsm6dsv  ROTATION_NONE
+define HAL_DEFAULT_INS_FAST_SAMPLE 1
+
+# ==================== Barometer ====================
+# Probe multiple types for max compatibility
+
+BARO SPL06  I2C:0:0x76
+BARO SPL06  I2C:0:0x77
+BARO BMP280 I2C:0:0x76
+BARO BMP280 I2C:0:0x77
+BARO DPS310 I2C:0:0x76
+BARO DPS310 I2C:0:0x77
+BARO MS56XX:probe_5611 I2C:0:0x77
+BARO BMP085 I2C:0:0x77
+
+define AP_BARO_BACKEND_DEFAULT_ENABLED 0
+define AP_BARO_SPL06_ENABLED 1
+define AP_BARO_BMP280_ENABLED 1
+define AP_BARO_DPS280_ENABLED 1
+define AP_BARO_MS56XX_ENABLED 1
+define AP_BARO_BMP085_ENABLED 1
+
+# ==================== Compass ====================
+# Probe all external I2C compass types
+
+define ALLOW_ARM_NO_COMPASS
+define HAL_PROBE_EXTERNAL_I2C_COMPASSES
+define HAL_I2C_INTERNAL_MASK 0
+define HAL_COMPASS_AUTO_ROT_DEFAULT 2
+
+# ==================== SD Card ====================
+
+SPIDEV sdcard SPI2 DEVID1 SDCARD_CS MODE0 400*KHZ 25*MHZ
+
+define HAL_OS_FATFS_IO 1
+
+# ==================== OSD (MSP DisplayPort) ====================
+
+define OSD_ENABLED 1
+define HAL_OSD_TYPE_DEFAULT 3
+
+# ==================== Sensor Buses & I2C Peripherals ====================
+
+define HAL_DEFAULT_I2C_BUS 0
+
+# Rangefinder (I2C1)
+define AP_RANGEFINDER_ENABLED 1
+
+# Airspeed / Pitot tube (I2C1)
+define AP_AIRSPEED_ENABLED 1
+define AP_AIRSPEED_MS4525_ENABLED 1
+define AP_AIRSPEED_MS5525_ENABLED 1
+define AP_AIRSPEED_DLVR_ENABLED 1
+
+# ==================== Defaults ====================
+
+define DEFAULT_CURRENT_METER_SOURCE CURRENT_METER_ADC
+define DEFAULT_VOLTAGE_METER_SOURCE VOLTAGE_METER_ADC
+
+SYSTEM_HSE_MHZ 8
+
+# ==================== Flash Minimization ====================
+
+include ../include/minimize_fpv_osd.inc
+
+# Override minimize_fpv_osd.inc to re-enable optical flow
+undef AP_OPTICALFLOW_ENABLED
+define AP_OPTICALFLOW_ENABLED 1

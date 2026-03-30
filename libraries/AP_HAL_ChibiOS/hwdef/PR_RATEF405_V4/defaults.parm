@@ -1,0 +1,9 @@
+# LED strip on PWM5 (PB0)
+SERVO5_FUNCTION 120
+
+# enable NeoPixel LED type
+NTF_LED_TYPES 257
+
+# DShot by default
+MOT_PWM_TYPE 6
+SERVO_DSHOT_ESC 4

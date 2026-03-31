@@ -157,6 +157,7 @@ bool AP_OSD_MAX7456::init()
 
 bool AP_OSD_MAX7456::update_font()
 {
+    return true;
     uint8_t updated_chars = 0;
     last_font = get_font_num();
     FileData *fd = load_font_data(last_font);

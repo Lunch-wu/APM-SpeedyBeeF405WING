@@ -146,8 +146,15 @@ bool AP_OSD_MAX7456::init()
 
     _dev->get_semaphore()->take_blocking();
     _dev->write_register(MAX7456ADD_VM0, MAX7456_RESET);
-    hal.scheduler->delay(1);
-    _dev->read_registers(MAX7456ADD_VM0|MAX7456ADD_READ, &status, 1);
+
+    for (uint8_t retry = 0; retry < 50; retry++) {
+        hal.scheduler->delay(1);
+        _dev->read_registers(MAX7456ADD_VM0|MAX7456ADD_READ, &status, 1);
+        if (status == 0) {
+            break;
+        }
+    }
+
     _dev->get_semaphore()->give();
     if (status != 0) {
         return false;
@@ -157,7 +164,6 @@ bool AP_OSD_MAX7456::init()
 
 bool AP_OSD_MAX7456::update_font()
 {
-    return true;
     uint8_t updated_chars = 0;
     last_font = get_font_num();
     FileData *fd = load_font_data(last_font);
@@ -384,8 +390,6 @@ void AP_OSD_MAX7456::flush()
 
 void AP_OSD_MAX7456::transfer_frame()
 {
-    uint16_t previous_pos = UINT16_MAX - 1;
-    bool autoincrement = false;
     if (!initialized) {
         return;
     }
@@ -396,42 +400,17 @@ void AP_OSD_MAX7456::transfer_frame()
             if (!is_dirty(x, y)) {
                 continue;
             }
-            //ensure space for 1 char and escape sequence
-            if (buffer_offset >= spi_buffer_size - 32) {
+            if (buffer_offset >= spi_buffer_size - 8) {
                 break;
             }
             shadow_frame[y][x] = frame[y][x];
             uint8_t chr = frame[y][x];
             uint16_t pos = y * video_columns + x;
-            bool position_changed = ((previous_pos + 1) != pos);
 
-            if (position_changed && autoincrement) {
-                //it is impossible to write to MAX7456ADD_DMAH/MAX7456ADD_DMAL in autoincrement mode
-                //so, exit autoincrement mode
-                buffer_add_cmd(MAX7456ADD_DMDI, 0xFF);
-                buffer_add_cmd(MAX7456ADD_DMM, 0);
-                autoincrement = false;
-            }
-
-            if (!autoincrement) {
-                buffer_add_cmd(MAX7456ADD_DMAH, pos >> 8);
-                buffer_add_cmd(MAX7456ADD_DMAL, pos & 0xFF);
-            }
-
-            if (!autoincrement && is_dirty(x+1, y)) {
-                //(re)enter autoincrement mode
-                buffer_add_cmd(MAX7456ADD_DMM, DMM_AUTOINCREMENT);
-                autoincrement = true;
-            }
-
+            buffer_add_cmd(MAX7456ADD_DMAH, pos >> 8);
+            buffer_add_cmd(MAX7456ADD_DMAL, pos & 0xFF);
             buffer_add_cmd(MAX7456ADD_DMDI, chr);
-            previous_pos = pos;
         }
-    }
-    if (autoincrement) {
-        buffer_add_cmd(MAX7456ADD_DMDI, 0xFF);
-        buffer_add_cmd(MAX7456ADD_DMM, 0);
-        autoincrement = false;
     }
 
     if (buffer_offset > 0) {

@@ -92,4 +92,6 @@ private:
     
     uint8_t accel_instance = 0;
     uint8_t gyro_instance = 0;
+
+    bool is_dsv32x = false;
 };

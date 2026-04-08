@@ -234,6 +234,11 @@ static void stm32_gpio_init(void) {
  * You can rely on: 1) const variables or tables 2) flash code 3) automatic variables
  */
 void __early_init(void) {
+#if defined(CRT0_FPCCR_INIT)
+  // Override FPCCR for boards needing non-default FPU stacking (e.g. APM32F407).
+  // The assembly startup may not receive hwdef defines, so we fix it here.
+  *((volatile uint32_t *)0xE000EF34) = CRT0_FPCCR_INIT;
+#endif
 #if !defined(STM32F1)
   stm32_gpio_init();
 #endif

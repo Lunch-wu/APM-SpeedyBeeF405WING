@@ -137,6 +137,7 @@ extern const AP_HAL::HAL& hal;
 #define INV3_ID_ICM42688      0x47
 #define INV3_ID_IIM42652      0x6f
 #define INV3_ID_IIM42653      0x56
+#define INV3_ID_ICM42607      0x60
 #define INV3_ID_ICM42670      0x67
 #define INV3_ID_ICM45686      0xE9
 
@@ -964,6 +965,9 @@ bool AP_InertialSensor_Invensensev3::check_whoami(void)
         return true;
     case INV3_ID_IIM42653:
         inv3_type = Invensensev3_Type::IIM42653;
+        return true;
+    case INV3_ID_ICM42607:
+        inv3_type = Invensensev3_Type::ICM42670;
         return true;
     case INV3_ID_ICM42670:
         inv3_type = Invensensev3_Type::ICM42670;

@@ -31,6 +31,7 @@ extern const AP_HAL::HAL &hal;
 // LSM6DSV register addresses
 #define LSM6DSV_REG_WHO_AM_I                    0x0F
 #define LSM6DSV_WHO_AM_I_VALUE                  0x70
+#define LSM6DSV32X_WHO_AM_I_VALUE               0x75
 
 #define LSM6DSV_REG_CTRL1                      0x10  // Accelerometer ODR and mode
 #define LSM6DSV_REG_CTRL2                      0x11  // Gyroscope ODR and mode
@@ -150,10 +151,15 @@ AP_InertialSensor_Backend *AP_InertialSensor_LSM6DSV::probe(AP_InertialSensor &i
 bool AP_InertialSensor_LSM6DSV::check_whoami(void)
 {
     uint8_t whoami = register_read(LSM6DSV_REG_WHO_AM_I);
-    if (whoami != LSM6DSV_WHO_AM_I_VALUE) {
-        return false;
+    if (whoami == LSM6DSV_WHO_AM_I_VALUE) {
+        is_dsv32x = false;
+        return true;
     }
-    return true;
+    if (whoami == LSM6DSV32X_WHO_AM_I_VALUE) {
+        is_dsv32x = true;
+        return true;
+    }
+    return false;
 }
 
 bool AP_InertialSensor_LSM6DSV::hardware_init(void)
@@ -400,6 +406,8 @@ void AP_InertialSensor_LSM6DSV::register_write(uint8_t reg, uint8_t val, bool ch
 
 bool AP_InertialSensor_LSM6DSV::get_output_banner(char* banner, uint8_t banner_len)
 {
-    snprintf(banner, banner_len, "LSM6DSV[%u]: %uHz 16g/2000dps", accel_instance, backend_rate_hz);
+    snprintf(banner, banner_len, "%s[%u]: %uHz 16g/2000dps",
+             is_dsv32x ? "LSM6DSV32X" : "LSM6DSV16X",
+             accel_instance, backend_rate_hz);
     return true;
 }

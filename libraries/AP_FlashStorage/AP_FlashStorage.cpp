@@ -217,6 +217,18 @@ bool AP_FlashStorage::write(uint16_t offset, uint16_t length)
         memcpy(blk.data, &mem_buffer[block_ofs], block_nbytes);
 
 #if AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_F4
+#if AP_FLASHSTORAGE_F4_SINGLE_WRITE
+        /*
+          Some STM32F4-compatible clones do not reliably commit the
+          second header write that flips a block from WRITING to VALID.
+          For those boards we can opt into a single-pass write that
+          stores header+data together.
+         */
+        blk.header.state = BLOCK_STATE_VALID;
+        if (!flash_write(current_sector, write_offset, (uint8_t *)&blk, sizeof(blk.header) + block_nbytes)) {
+            return false;
+        }
+#else
         if (!flash_write(current_sector, write_offset, (uint8_t*)&blk.header, sizeof(blk.header))) {
             return false;
         }
@@ -227,6 +239,7 @@ bool AP_FlashStorage::write(uint16_t offset, uint16_t length)
         if (!flash_write(current_sector, write_offset, (uint8_t*)&blk.header, sizeof(blk.header))) {
             return false;
         }
+#endif
 #elif AP_FLASHSTORAGE_TYPE == AP_FLASHSTORAGE_TYPE_F1
         blk.header.state = BLOCK_STATE_VALID;
         if (!flash_write(current_sector, write_offset, (uint8_t*)&blk, sizeof(blk.header) + block_nbytes)) {

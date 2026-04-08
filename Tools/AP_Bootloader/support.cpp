@@ -22,6 +22,10 @@
 // optional uprintf() code for debug
 // #define BOOTLOADER_DEBUG SD1
 
+#ifndef AP_BOOTLOADER_POLLED_DELAY
+#define AP_BOOTLOADER_POLLED_DELAY 0
+#endif
+
 #ifndef AP_BOOTLOADER_ALWAYS_ERASE
 #define AP_BOOTLOADER_ALWAYS_ERASE 0
 #endif
@@ -42,16 +46,21 @@ static uint8_t last_uart;
 
 static bool cin_data(uint8_t *data, uint8_t len, unsigned timeout_ms)
 {
-    for (uint8_t i=0; i<ARRAY_SIZE(uarts); i++) {
-        if (locked_uart == -1 || locked_uart == i) {
-            if (chnReadTimeout(uarts[i], data, len, chTimeMS2I(timeout_ms)) == len) {
-                last_uart = i;
-                return true;
+    const uint32_t start_ms = AP_HAL::millis();
+    while (true) {
+        for (uint8_t i=0; i<ARRAY_SIZE(uarts); i++) {
+            if (locked_uart == -1 || locked_uart == i) {
+                if (chnReadTimeout(uarts[i], data, len, TIME_IMMEDIATE) == len) {
+                    last_uart = i;
+                    return true;
+                }
             }
         }
+        if (timeout_ms == 0 || (AP_HAL::millis() - start_ms) >= timeout_ms) {
+            return false;
+        }
+        thread_sleep_us(500);
     }
-    chThdSleepMicroseconds(500);
-    return false;
 }
 
 int16_t cin(unsigned timeout_ms)
@@ -74,7 +83,14 @@ int cin_word(uint32_t *wp, unsigned timeout_ms)
 
 void cout(uint8_t *data, uint32_t len)
 {
-    chnWriteTimeout(uarts[last_uart], data, len, chTimeMS2I(100));
+    uint32_t written = 0;
+    const uint32_t start_ms = AP_HAL::millis();
+    while (written < len && (AP_HAL::millis() - start_ms) < 100) {
+        written += chnWriteTimeout(uarts[last_uart], data + written, len - written, TIME_IMMEDIATE);
+        if (written < len) {
+            thread_sleep_us(200);
+        }
+    }
 }
 #endif // BOOTLOADER_DEV_LIST
 
@@ -362,7 +378,11 @@ void thread_sleep_ms(uint32_t ms)
         // don't sleep more than 65 at a time, to cope with 16 bit
         // timer
         const uint32_t dt = ms > 65? 65: ms;
+#if AP_BOOTLOADER_POLLED_DELAY
+        osalSysPolledDelayX(OSAL_US2RTC(STM32_HCLK, dt * 1000U));
+#else
         chThdSleepMilliseconds(dt);
+#endif
         ms -= dt;
     }
 }
@@ -373,7 +393,11 @@ void thread_sleep_us(uint32_t us)
         // don't sleep more than 65 at a time, to cope with 16 bit
         // timer
         const uint32_t dt = us > 6500? 6500: us;
+#if AP_BOOTLOADER_POLLED_DELAY
+        osalSysPolledDelayX(OSAL_US2RTC(STM32_HCLK, dt));
+#else
         chThdSleepMicroseconds(dt);
+#endif
         us -= dt;
     }
 }
@@ -428,12 +452,15 @@ int strcmp(const char *s1, const char *s2)
 }
 
 //simple variant of std c function to reduce used flash space
+#pragma GCC push_options
+#pragma GCC optimize("-fno-tree-loop-distribute-patterns")
 size_t strlen(const char *s1)
 {
     size_t ret = 0;
     while (*s1++) ret++;
     return ret;
 }
+#pragma GCC pop_options
 
 //simple variant of std c function to reduce used flash space
 void *memset(void *s, int c, size_t n)

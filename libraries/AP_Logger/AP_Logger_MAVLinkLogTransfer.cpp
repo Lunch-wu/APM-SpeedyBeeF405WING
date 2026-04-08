@@ -233,9 +233,18 @@ void AP_Logger::handle_log_sending()
     }
 #endif
 
+    const uint32_t tstart_ms = AP_HAL::millis();
+
     for (uint8_t i=0; i<num_sends; i++) {
         if (transfer_activity != TransferActivity::SENDING) {
             // may have completed sending data
+            break;
+        }
+        if (AP_HAL::millis() - tstart_ms > 100) {
+            // avoid blocking the main loop for too long, particularly
+            // important for boards using SPI-based SD cards where each
+            // read involves DMA transfers that may contend with other
+            // peripherals on the same DMA controller
             break;
         }
         if (!handle_log_send_data()) {

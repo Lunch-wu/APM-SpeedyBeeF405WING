@@ -72,6 +72,10 @@
 #endif
 #endif
 
+#ifndef AP_FLASHSTORAGE_F4_SINGLE_WRITE
+#define AP_FLASHSTORAGE_F4_SINGLE_WRITE 0
+#endif
+
 /*
   The StorageManager holds the layout of non-volatile storage
  */
